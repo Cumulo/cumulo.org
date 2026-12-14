@@ -50,10 +50,9 @@
                         hint-fn $ Fn String String (-> String) (:features :js-ffi)
                         if
                           and (string? code) (string? lang)
-                          decode-map-as
-                            if (= lang |cirru) (color/generate code)
-                              .-value $ .highlight (js-cast hljs 'app.comp.container/HljsHost) code $ js-object (:language lang)
-                            , 'String
+                          if (= lang |cirru)
+                            decode-map-as (color/generate code) String
+                            .-value $ .highlight (js-cast hljs app.comp.container/HljsHost) code $ js-object (:language lang)
                           raise "|Highlight expects code and language Strings"
                 if dev?
                   Some $ comp-typed-reel (>> states :reel) reel ({}) on-control!
@@ -107,33 +106,73 @@
           :schema $ quote $ Ref (typed/State types/Op types/Store)
         'decode-store $ %{} 'CodeEntry
           :doc "|Validates open persisted data before it enters the typed application store."
-          :code $ quote $ defn decode-store (data)
-            let
-                fields $ if (struct? data)
-                  if
-                    = (&struct:get-name data) :Store
-                    &struct:to-map data
-                    , data
-                  , data
-              match (try-decode-map-as fields 'app.types/Store)
-                (:ok store) (Some store)
-                (:err message)
-                  do (eprintln "|Invalid saved store:" message) None
+          :code $ quote $ defn decode-store (raw)
+            match (try-parse-cirru-edn-as raw app.types/Store)
+              (:ok store) (Some store)
+              (:err message)
+                match (edn:parse raw)
+                  (:ok edn-val)
+                    match edn-val
+                      (:map m)
+                        match
+                          get m $ EdnValue :tag |content
+                          (:some cv)
+                            match cv
+                              (:string content)
+                                let
+                                    states-res $ match
+                                      get m $ EdnValue :tag |states
+                                      (:none)
+                                        Result :ok $ {}
+                                      (:some sv)
+                                        match sv
+                                          (:map sm)
+                                            foldl (&map:to-list sm)
+                                              Result :ok $ {}
+                                              fn (acc-res pair)
+                                                match acc-res
+                                                  (:err e) (Result :err e)
+                                                  (:ok acc)
+                                                    match
+                                                      edn->coord-key $ &list:nth pair 0
+                                                      (:err e) (Result :err e)
+                                                      (:ok k)
+                                                        match
+                                                          edn->state-value $ &list:nth pair 1
+                                                          (:err e) (Result :err e)
+                                                          (:ok val)
+                                                            Result :ok $ assoc acc k val
+                                          _ $ Result :err "|Expected map for :states"
+                                  match states-res
+                                    (:ok states)
+                                      Some $ app.types/Store :states states :content content
+                                    (:err err-msg)
+                                      do (eprintln "|Invalid saved store:" err-msg) None
+                              _ $ do (eprintln "|Invalid saved store:" message) None
+                          (:none)
+                            do (eprintln "|Invalid saved store:" message) None
+                      _ $ do (eprintln "|Invalid saved store:" message) None
+                  (:err _)
+                    do (eprintln "|Invalid saved store:" message) None
           :examples $ []
-          :schema $ quote $ Fn Dynamic
+          :schema $ quote $ Fn String
             -> $ Option types/Store
             :features :io
-            :open :decode
           :tests $ [] $ %{} 'TestEntry (:name |persisted-store-roundtrip)
             :code $ quote $ let
                 stored $ app.types/Store :states
                   {} $ :flag false
                   , :content |hello
-                raw $ parse-cirru-edn $ format-cirru-edn stored
+                raw $ format-cirru-edn stored
+                legacy-raw $ format-cirru-edn $ {}
+                  :states $ {} $ :flag false
+                  :content |hello
               assert= (Some stored) (decode-store raw)
-              assert= None $ decode-store $ {}
-                :states $ {}
-                :content false
+              assert= (Some stored) (decode-store legacy-raw)
+              assert= None $ decode-store $ format-cirru-edn
+                {}
+                  :states $ {}
+                  :content false
             :tags $ #{} :unit
         'dispatch! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn dispatch! (op) (dispatch-resolved! op)
@@ -150,18 +189,66 @@
             , &unit
           :examples $ []
           :schema $ quote $ Fn types/ResolvedOp (-> Unit) (:features :js-ffi :state)
+        'edn->coord-key $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn edn->coord-key (v)
+            match v
+              (:tag s)
+                Result :ok $ to-tag s
+              (:string s) (Result :ok s)
+              (:number n) (Result :ok n)
+              _ $ Result :err "|Expected CoordKey"
+          :examples $ []
+          :schema $ quote $ Fn EdnValue
+            -> $ Result respo.schema/CoordKey String
+        'edn->state-value $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn edn->state-value (v)
+            match v
+              (:bool b) (Result :ok b)
+              (:number n) (Result :ok n)
+              (:string s) (Result :ok s)
+              (:tag t)
+                Result :ok $ to-tag t
+              (:list xs)
+                foldl xs
+                  Result :ok $ []
+                  fn (acc-res item)
+                    match acc-res
+                      (:err e) (Result :err e)
+                      (:ok acc)
+                        match (edn->state-value item)
+                          (:err e) (Result :err e)
+                          (:ok sv)
+                            Result :ok $ append acc sv
+              (:map m)
+                foldl (&map:to-list m)
+                  Result :ok $ {}
+                  fn (acc-res pair)
+                    match acc-res
+                      (:err e) (Result :err e)
+                      (:ok acc)
+                        match
+                          edn->coord-key $ &list:nth pair 0
+                          (:err e) (Result :err e)
+                          (:ok k)
+                            match
+                              edn->state-value $ &list:nth pair 1
+                              (:err e) (Result :err e)
+                              (:ok sv)
+                                Result :ok $ assoc acc k sv
+              _ $ Result :err "|Unsupported state value"
+          :examples $ []
+          :schema $ quote $ Fn EdnValue
+            -> $ Result types/StateValue String
         'main! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn main! ()
             println "|Running mode:" $ if config/dev? |dev |release
             match
               browser/storage-get $ :storage-key config/site
               (:some raw)
-                let
-                    parsed $ parse-cirru-edn raw
-                  match (decode-store parsed)
-                    (:some store)
-                      dispatch! $ types/Op :hydrate-storage store
-                    (:none) (raise "|Invalid saved store; original archive preserved")
+                match (decode-store raw)
+                  (:some store)
+                    dispatch! $ types/Op :hydrate-storage store
+                  (:none) (raise "|Invalid saved store; original archive preserved")
               (:none) &unit
             when (ssr?) (render-app! realize-ssr!)
             .register-language! (js-cast hljs 'app.comp.container/HljsHost) |clojure $ fn (api)
