@@ -50,10 +50,9 @@
                         hint-fn $ Fn String String (-> String) (:features :js-ffi)
                         if
                           and (string? code) (string? lang)
-                          decode-map-as
-                            if (= lang |cirru) (color/generate code)
-                              .-value $ .highlight (js-cast hljs 'app.comp.container/HljsHost) code $ js-object (:language lang)
-                            , 'String
+                          if (= lang |cirru)
+                            decode-map-as (color/generate code) String
+                            .-value $ .highlight (js-cast hljs app.comp.container/HljsHost) code $ js-object (:language lang)
                           raise "|Highlight expects code and language Strings"
                 if dev?
                   Some $ comp-typed-reel (>> states :reel) reel ({}) on-control!
@@ -107,33 +106,26 @@
           :schema $ quote $ Ref (typed/State types/Op types/Store)
         'decode-store $ %{} 'CodeEntry
           :doc "|Validates open persisted data before it enters the typed application store."
-          :code $ quote $ defn decode-store (data)
-            let
-                fields $ if (struct? data)
-                  if
-                    = (&struct:get-name data) :Store
-                    &struct:to-map data
-                    , data
-                  , data
-              match (try-decode-map-as fields 'app.types/Store)
-                (:ok store) (Some store)
-                (:err message)
-                  do (eprintln "|Invalid saved store:" message) None
+          :code $ quote $ defn decode-store (raw)
+            match (try-parse-cirru-edn-as raw app.types/Store)
+              (:ok store) (Some store)
+              (:err message)
+                do (eprintln "|Invalid saved store:" message) None
           :examples $ []
-          :schema $ quote $ Fn Dynamic
+          :schema $ quote $ Fn String
             -> $ Option types/Store
             :features :io
-            :open :decode
           :tests $ [] $ %{} 'TestEntry (:name |persisted-store-roundtrip)
             :code $ quote $ let
                 stored $ app.types/Store :states
                   {} $ :flag false
                   , :content |hello
-                raw $ parse-cirru-edn $ format-cirru-edn stored
+                raw $ format-cirru-edn stored
               assert= (Some stored) (decode-store raw)
-              assert= None $ decode-store $ {}
-                :states $ {}
-                :content false
+              assert= None $ decode-store $ format-cirru-edn
+                {}
+                  :states $ {}
+                  :content false
             :tags $ #{} :unit
         'dispatch! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn dispatch! (op) (dispatch-resolved! op)
@@ -156,12 +148,10 @@
             match
               browser/storage-get $ :storage-key config/site
               (:some raw)
-                let
-                    parsed $ parse-cirru-edn raw
-                  match (decode-store parsed)
-                    (:some store)
-                      dispatch! $ types/Op :hydrate-storage store
-                    (:none) (raise "|Invalid saved store; original archive preserved")
+                match (decode-store raw)
+                  (:some store)
+                    dispatch! $ types/Op :hydrate-storage store
+                  (:none) (raise "|Invalid saved store; original archive preserved")
               (:none) &unit
             when (ssr?) (render-app! realize-ssr!)
             .register-language! (js-cast hljs 'app.comp.container/HljsHost) |clojure $ fn (api)
