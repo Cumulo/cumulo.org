@@ -110,7 +110,50 @@
             match (try-parse-cirru-edn-as raw app.types/Store)
               (:ok store) (Some store)
               (:err message)
-                do (eprintln "|Invalid saved store:" message) None
+                match (edn:parse raw)
+                  (:ok edn-val)
+                    match edn-val
+                      (:map m)
+                        match
+                          get m $ EdnValue :tag |content
+                          (:some cv)
+                            match cv
+                              (:string content)
+                                let
+                                    states-res $ match
+                                      get m $ EdnValue :tag |states
+                                      (:none)
+                                        Result :ok $ {}
+                                      (:some sv)
+                                        match sv
+                                          (:map sm)
+                                            foldl (&map:to-list sm)
+                                              Result :ok $ {}
+                                              fn (acc-res pair)
+                                                match acc-res
+                                                  (:err e) (Result :err e)
+                                                  (:ok acc)
+                                                    match
+                                                      edn->coord-key $ &list:nth pair 0
+                                                      (:err e) (Result :err e)
+                                                      (:ok k)
+                                                        match
+                                                          edn->state-value $ &list:nth pair 1
+                                                          (:err e) (Result :err e)
+                                                          (:ok val)
+                                                            Result :ok $ assoc acc k val
+                                          _ $ Result :err "|Expected map for :states"
+                                  match states-res
+                                    (:ok states)
+                                      Some $ app.types/Store :states states :content content
+                                    (:err err-msg)
+                                      do (eprintln "|Invalid saved store:" err-msg) None
+                              _ $ do (eprintln "|Invalid saved store:" message) None
+                          (:none)
+                            do (eprintln "|Invalid saved store:" message) None
+                      _ $ do (eprintln "|Invalid saved store:" message) None
+                  (:err _)
+                    do (eprintln "|Invalid saved store:" message) None
           :examples $ []
           :schema $ quote $ Fn String
             -> $ Option types/Store
@@ -121,7 +164,11 @@
                   {} $ :flag false
                   , :content |hello
                 raw $ format-cirru-edn stored
+                legacy-raw $ format-cirru-edn $ {}
+                  :states $ {} $ :flag false
+                  :content |hello
               assert= (Some stored) (decode-store raw)
+              assert= (Some stored) (decode-store legacy-raw)
               assert= None $ decode-store $ format-cirru-edn
                 {}
                   :states $ {}
@@ -142,6 +189,56 @@
             , &unit
           :examples $ []
           :schema $ quote $ Fn types/ResolvedOp (-> Unit) (:features :js-ffi :state)
+        'edn->coord-key $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn edn->coord-key (v)
+            match v
+              (:tag s)
+                Result :ok $ to-tag s
+              (:string s) (Result :ok s)
+              (:number n) (Result :ok n)
+              _ $ Result :err "|Expected CoordKey"
+          :examples $ []
+          :schema $ quote $ Fn EdnValue
+            -> $ Result respo.schema/CoordKey String
+        'edn->state-value $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn edn->state-value (v)
+            match v
+              (:bool b) (Result :ok b)
+              (:number n) (Result :ok n)
+              (:string s) (Result :ok s)
+              (:tag t)
+                Result :ok $ to-tag t
+              (:list xs)
+                foldl xs
+                  Result :ok $ []
+                  fn (acc-res item)
+                    match acc-res
+                      (:err e) (Result :err e)
+                      (:ok acc)
+                        match (edn->state-value item)
+                          (:err e) (Result :err e)
+                          (:ok sv)
+                            Result :ok $ append acc sv
+              (:map m)
+                foldl (&map:to-list m)
+                  Result :ok $ {}
+                  fn (acc-res pair)
+                    match acc-res
+                      (:err e) (Result :err e)
+                      (:ok acc)
+                        match
+                          edn->coord-key $ &list:nth pair 0
+                          (:err e) (Result :err e)
+                          (:ok k)
+                            match
+                              edn->state-value $ &list:nth pair 1
+                              (:err e) (Result :err e)
+                              (:ok sv)
+                                Result :ok $ assoc acc k sv
+              _ $ Result :err "|Unsupported state value"
+          :examples $ []
+          :schema $ quote $ Fn EdnValue
+            -> $ Result types/StateValue String
         'main! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn main! ()
             println "|Running mode:" $ if config/dev? |dev |release
