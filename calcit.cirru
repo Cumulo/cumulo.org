@@ -44,10 +44,10 @@
                     :padding |16px
                     :padding-bottom |200px
                     :overflow |auto
-                  comp-md-block (slurp |docs/guide.md)
+                  comp-md-block (include-text |docs/guide.md)
                     {} (:class-name |markdown-body)
                       :highlight $ fn (code lang)
-                        hint-fn $ Fn String String (-> String) (:features :js-ffi)
+                        fn-type $ Fn String String (-> String) (:features :js-ffi)
                         if
                           and (string? code) (string? lang)
                           if (= lang |cirru)
@@ -59,17 +59,10 @@
                   , None
           :examples $ []
           :schema $ quote $ Fn (reel.typed/State app.types/Op app.types/Store)
-            Fn reel.typed/Control (-> Unit) (:features :state)
+            Fn reel.typed/Control (-> Unit) (:features :io :state)
             -> respo.schema/Component
             :features :js-ffi :state
             :open :decode
-        'slurp $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defmacro slurp (path)
-            read-file $ str path
-          :examples $ []
-          :schema $ quote $ Macro (Expr String)
-            -> $ Expr String
-            :capabilities :fs-read
       :ns $ %{} 'NsEntry (:doc |)
         :code $ quote $ ns app.comp.container
           :require
@@ -177,18 +170,18 @@
         'dispatch! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn dispatch! (op) (dispatch-resolved! op)
           :examples $ []
-          :schema $ quote $ Fn types/Op (-> Unit) (:features :state)
+          :schema $ quote $ Fn types/Op (-> Unit) (:features :io :js-ffi :state)
         'dispatch-resolved! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn dispatch-resolved! (op)
-            hint-fn $ Fn types/ResolvedOp $ -> Unit
+            fn-type $ Fn types/ResolvedOp $ -> Unit
             reset! *reel $ match op
               (reel.typed/Control control) (typed/apply-control updater @*reel control)
               (app.types/Op action)
                 typed/record-op updater @*reel action (generate-id!)
                   :timestamp $ shared/date-now-snapshot
-            , &unit
+            render-app! render!
           :examples $ []
-          :schema $ quote $ Fn types/ResolvedOp (-> Unit) (:features :js-ffi :state)
+          :schema $ quote $ Fn types/ResolvedOp (-> Unit) (:features :io :js-ffi :state)
         'edn->coord-key $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn edn->coord-key (v)
             match v
@@ -252,26 +245,23 @@
               (:none) &unit
             when (ssr?) (render-app! realize-ssr!)
             .register-language! (js-cast hljs 'app.comp.container/HljsHost) |clojure $ fn (api)
-              hint-fn $ Fn app.comp.container/HljsHost (-> app.comp.container/LanguageDefinition) (:features :js-ffi)
+              fn-type $ Fn app.comp.container/HljsHost (-> app.comp.container/LanguageDefinition) (:features :js-ffi)
               let
                   factory clojure-lang
                 if (fn? factory)
                   js-cast (factory api) 'app.comp.container/LanguageDefinition
                   raise "|Expected a Highlight.js clojure language factory"
             .register-language! (js-cast hljs 'app.comp.container/HljsHost) |bash $ fn (api)
-              hint-fn $ Fn app.comp.container/HljsHost (-> app.comp.container/LanguageDefinition) (:features :js-ffi)
+              fn-type $ Fn app.comp.container/HljsHost (-> app.comp.container/LanguageDefinition) (:features :js-ffi)
               let
                   factory bash-lang
                 if (fn? factory)
                   js-cast (factory api) 'app.comp.container/LanguageDefinition
                   raise "|Expected a Highlight.js bash language factory"
             render-app! render!
-            add-watch! *reel :changes $ fn (r p)
-              hint-fn $ Fn (typed/State types/Op types/Store) (typed/State types/Op types/Store) (-> Unit)
-              render-app! render!
             listen-devtools! |k on-control!
             browser/set-before-unload! $ fn (event)
-              hint-fn $ Fn browser/EventHost $ -> Unit
+              fn-type $ Fn browser/EventHost $ -> Unit
               persist-storage!
             browser/set-interval! persist-storage! 60000
             println "|App started."
@@ -286,7 +276,7 @@
         'on-control! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn on-control! (control) (dispatch-resolved! control)
           :examples $ []
-          :schema $ quote $ Fn typed/Control (-> Unit) (:features :state)
+          :schema $ quote $ Fn typed/Control (-> Unit) (:features :io :js-ffi :state)
         'persist-storage! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn persist-storage! ()
             browser/storage-set! (:storage-key config/site)
@@ -297,9 +287,9 @@
           :code $ quote $ defn reload! () (clear-cache!)
             reset! *reel $ typed/refresh updater @*reel schema/store
             println "|Code updated."
-            , &unit
+            render-app! render!
           :examples $ []
-          :schema $ quote $ Fn (-> Unit) (:features :io :state)
+          :schema $ quote $ Fn (-> Unit) (:features :io :js-ffi :state)
         'render-app! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn render-app! (renderer)
             with-memo-frame $ fn () $ renderer (mount-target) (comp-container @*reel on-control!) dispatch!
