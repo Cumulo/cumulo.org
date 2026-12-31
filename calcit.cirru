@@ -56,7 +56,7 @@
           :schema $ quote $ Fn (reel.typed/State app.types/Op app.types/Store)
             Fn reel.typed/Control (-> Unit) (:features :io :state)
             -> respo.schema/Component
-            :features :js-ffi :state
+            :features :io :js-ffi :state
             :open :decode
       :ns $ %{} 'NsEntry $ :code
         quote $ ns app.comp.container $ :require
